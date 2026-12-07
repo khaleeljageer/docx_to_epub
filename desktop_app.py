@@ -14,9 +14,7 @@ docx_to_epub.parse_articles() / build_epub().
 """
 from __future__ import annotations
 
-import re
 import sys
-from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal, QObject, QSettings
@@ -43,14 +41,18 @@ class BuildWorker(QObject):
     done = Signal(str)     # emits output path on success
     failed = Signal(str)   # emits error message
 
-    def __init__(self, articles, out_path, title, author, lang):
+    def __init__(self, articles, out_path, title, author, lang, source_name=""):
         super().__init__()
         self._args = (articles, out_path, title, author, lang)
+        self._source_name = source_name   # docx file name, used to guess cover month/year
 
     def run(self):
         articles, out_path, title, author, lang = self._args
         try:
-            build_epub(articles, out_path, title=title, author=author, language=lang)
+            month, year = cover.guess_month_year(f"{title} {Path(self._source_name).stem}")
+            cover_image = cover.make_cover(month, year, fmt="JPEG")
+            build_epub(articles, out_path, title=title, author=author, language=lang,
+                       cover_image=cover_image)
             self.done.emit(str(out_path))
         except Exception as exc:  # noqa: BLE001 — surfaced in a dialog
             self.failed.emit(str(exc))
@@ -131,16 +133,7 @@ class DropLabel(QLabel):
         self.style().polish(self)
 
 
-def _guess_month_year(name: str) -> tuple[int, int]:
-    """Best-effort month/year from a file name like 'july_2026'; falls back to
-    today's date."""
-    today = date.today()
-    lower = name.lower()
-    month = next((i + 1 for i, m in enumerate(cover.ENGLISH_MONTHS) if m in lower),
-                 today.month)
-    year_match = re.search(r"(19|20|21)\d{2}", name)
-    year = int(year_match.group()) if year_match else today.year
-    return month, year
+_guess_month_year = cover.guess_month_year
 
 
 class PublishDialog(QDialog):
@@ -418,7 +411,8 @@ class MainWindow(QWidget):
 
         # Run the build off the UI thread.
         self._thread = QThread()
-        self._worker = BuildWorker(self._articles, out_path, title, author, lang)
+        self._worker = BuildWorker(self._articles, out_path, title, author, lang,
+                                   source_name=self._docx_path.name)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.done.connect(self._on_built)

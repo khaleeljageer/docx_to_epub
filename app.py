@@ -22,6 +22,7 @@ from pathlib import Path
 from flask import Flask, jsonify, request, send_file, abort
 from werkzeug.utils import secure_filename
 
+import cover
 from docx_to_epub import parse_articles, build_epub
 
 app = Flask(__name__)
@@ -112,7 +113,10 @@ def convert():
     try:
         articles = parse_articles(src)
         out_path = UPLOAD_DIR / f"{token}.epub"
-        build_epub(articles, out_path, title=title, author=author, language=lang)
+        month, year = cover.guess_month_year(title)
+        cover_image = cover.make_cover(month, year, fmt="JPEG")
+        build_epub(articles, out_path, title=title, author=author, language=lang,
+                   cover_image=cover_image)
     except Exception as exc:  # noqa: BLE001
         abort(400, f"Could not build the EPUB: {exc}")
 

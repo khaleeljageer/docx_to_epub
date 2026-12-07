@@ -239,8 +239,14 @@ def build_epub(
     title: str = "Untitled",
     author: str = "Unknown",
     language: str = "en",
+    cover_image: bytes | None = None,
+    cover_name: str = "cover.jpg",
 ) -> Path:
-    """Write the articles to an EPUB file with an auto-generated TOC."""
+    """Write the articles to an EPUB file with an auto-generated TOC.
+
+    If cover_image (JPEG/PNG bytes) is given it is embedded as the book cover:
+    marked as the cover image in the metadata and shown as the first page.
+    """
     if not articles:
         raise ValueError("No articles found. Check that titles use the 'Heading 1' style.")
 
@@ -249,6 +255,24 @@ def build_epub(
     book.set_title(title)
     book.set_language(language)
     book.add_author(author)
+
+    cover_page = None
+    if cover_image:
+        # Image item + <meta name="cover"> / cover-image property (library thumbnail).
+        book.set_cover(cover_name, cover_image, create_page=False)
+        # Our own first page (ebooklib's default is non-linear and unstyled, so
+        # some readers skip it or show the 1200x1680 image overflowing).
+        cover_page = epub.EpubHtml(title="Cover", file_name="cover.xhtml", lang=language,
+                                   uid="cover")
+        cover_css = epub.EpubItem(
+            uid="cover_style", file_name="style/cover.css", media_type="text/css",
+            content="html, body { margin: 0; padding: 0; height: 100%; text-align: center; }\n"
+                    "img { max-width: 100%; max-height: 100%; height: auto; }\n",
+        )
+        book.add_item(cover_css)
+        cover_page.content = f'<html><body><img src="{cover_name}" alt="Cover"/></body></html>'
+        cover_page.add_item(cover_css)
+        book.add_item(cover_page)
 
     css_item = epub.EpubItem(
         uid="style", file_name="style/main.css",
@@ -280,7 +304,7 @@ def build_epub(
     book.toc = tuple(toc_entries)
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
-    book.spine = ["nav", *chapters]
+    book.spine = ([cover_page] if cover_page else []) + ["nav", *chapters]
 
     out_path = Path(out_path)
     epub.write_epub(str(out_path), book)
@@ -295,6 +319,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--title", help="Book title (default: input file name)")
     ap.add_argument("--author", default="Unknown", help="Book author/publisher")
     ap.add_argument("--lang", default="en", help="Language code, e.g. en, ta, hi")
+    ap.add_argument("--month", type=int, help="Issue month 1-12 for the cover (default: guessed from file name)")
+    ap.add_argument("--year", type=int, help="Issue year for the cover (default: guessed from file name)")
+    ap.add_argument("--no-cover", action="store_true", help="Don't add a generated cover")
     args = ap.parse_args(argv)
 
     in_path = Path(args.input)
@@ -310,7 +337,13 @@ def main(argv: list[str] | None = None) -> int:
         if not articles:
             print("error: no articles found — are titles styled 'Heading 1'?", file=sys.stderr)
             return 2
-        build_epub(articles, out_path, title=book_title, author=args.author, language=args.lang)
+        cover_image = None
+        if not args.no_cover:
+            import cover
+            g_month, g_year = cover.guess_month_year(f"{book_title} {in_path.stem}")
+            cover_image = cover.make_cover(args.month or g_month, args.year or g_year, fmt="JPEG")
+        build_epub(articles, out_path, title=book_title, author=args.author,
+                   language=args.lang, cover_image=cover_image)
     except Exception as exc:  # noqa: BLE001 — surface a friendly message to end users
         print(f"error: {exc}", file=sys.stderr)
         return 3

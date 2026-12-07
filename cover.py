@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
+from datetime import date
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -133,8 +135,25 @@ def date_label(month: int, year: int) -> str:
     return f"{SHORT_MONTHS[int(month) - 1]}, {int(year)}"
 
 
-def make_cover(month: int, year: int, quality: int = 82) -> bytes:
-    """Render the cover for the given month/year and return WebP bytes."""
+def guess_month_year(name: str) -> tuple[int, int]:
+    """Best-effort month/year from text like 'july_2026'; falls back to today."""
+    today = date.today()
+    # Whole-word match, so e.g. Tamil "மே" (May) doesn't hit "மேலும்".
+    words = [w.lower() for w in re.split(r"[\s_\-.,()\[\]]+", name) if w]
+    month = next((i + 1 for i, m in enumerate(ENGLISH_MONTHS) if m in words), None)
+    if month is None:   # Tamil file names, e.g. "டிசம்பர் 2026"
+        month = next((i + 1 for i, m in enumerate(TAMIL_MONTHS) if m in words), today.month)
+    year_match = re.search(r"(19|20|21)\d{2}", name)
+    year = int(year_match.group()) if year_match else today.year
+    return month, year
+
+
+def make_cover(month: int, year: int, quality: int = 82, fmt: str = "WEBP") -> bytes:
+    """Render the cover for the given month/year and return image bytes.
+
+    fmt is "WEBP" (default, small — used for the app/website) or "JPEG"
+    (embedded inside the EPUB, where WebP is not supported by all readers).
+    """
     _check_month_year(month, year)
     month, year = int(month), int(year)
 
@@ -177,7 +196,10 @@ def make_cover(month: int, year: int, quality: int = 82) -> bytes:
               fill=ACCENT_COLOR, width=6)
 
     buf = io.BytesIO()
-    img.save(buf, format="WEBP", quality=quality, method=6)
+    if fmt.upper() == "WEBP":
+        img.save(buf, format="WEBP", quality=quality, method=6)
+    else:
+        img.save(buf, format=fmt.upper(), quality=quality, optimize=True)
     return buf.getvalue()
 
 
